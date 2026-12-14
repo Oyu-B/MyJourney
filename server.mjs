@@ -64,8 +64,12 @@ async function readRaw(request) {
   return Buffer.concat(chunks)
 }
 
-function gatewayConfigured() {
-  return Boolean(process.env.BOTXON_GATEWAY_KEY && process.env.BOTXON_WEBHOOK_SECRET)
+function gatewayKeyConfigured() {
+  return Boolean(process.env.BOTXON_GATEWAY_KEY)
+}
+
+function webhookConfigured() {
+  return Boolean(process.env.BOTXON_WEBHOOK_SECRET)
 }
 
 async function callGateway(route, options = {}) {
@@ -121,7 +125,7 @@ async function verifyAndStorePaid(order, result) {
 }
 
 async function verifyWithGateway(order) {
-  if (!order.invoiceId || !gatewayConfigured()) return order.status
+  if (!order.invoiceId || !gatewayKeyConfigured()) return order.status
   if (verificationInFlight.has(order.orderRef)) return order.status
   verificationInFlight.add(order.orderRef)
   try {
@@ -144,6 +148,14 @@ function allowInvoiceCreation(request) {
 }
 
 async function handleApi(request, response, url) {
+  if (request.method === 'GET' && url.pathname === '/api/health') {
+    return sendJson(response, 200, {
+      ok: true,
+      gatewayKeyConfigured: gatewayKeyConfigured(),
+      webhookConfigured: webhookConfigured(),
+    })
+  }
+
   if (request.method === 'GET' && url.pathname === '/api/supporters') {
     const supporters = publicSupporters()
     const total = supporters.reduce((sum, item) => sum + item.amount, 0)
@@ -153,7 +165,7 @@ async function handleApi(request, response, url) {
   if (request.method === 'POST' && url.pathname === '/api/support/invoices') {
     console.info('[QPay] Invoice request received.')
     if (!allowInvoiceCreation(request)) return sendJson(response, 429, { error: 'Түр хүлээгээд дахин оролдоно уу.' })
-    if (!gatewayConfigured()) return sendJson(response, 503, { error: 'QPay тохиргоо серверт хийгдээгүй байна.' })
+    if (!gatewayKeyConfigured()) return sendJson(response, 503, { error: 'QPay API key серверт тохируулаагүй байна.' })
     if (!request.headers['content-type']?.toLowerCase().includes('application/json')) {
       return sendJson(response, 415, { error: 'JSON хүсэлт шаардлагатай.' })
     }
@@ -182,6 +194,7 @@ async function handleApi(request, response, url) {
       const invoice = await callGateway('/api/gateway/v1/invoices', {
         method: 'POST',
         body: JSON.stringify({ amount, description: 'Coffee support', orderRef, customerName }),
+        timeout: 15000,
       })
       console.info('[QPay] Gateway invoice response received.')
       const urls = Array.isArray(invoice.urls) ? invoice.urls : []
@@ -204,9 +217,14 @@ async function handleApi(request, response, url) {
     } catch (error) {
       order.status = 'failed'
       await persistStore()
-      console.error('[QPay] Invoice creation failed:', error.gatewayStatus ? `HTTP ${error.gatewayStatus}` : error.name || 'unknown error')
-      const status = error.gatewayStatus === 401 ? 502 : 502
-      return sendJson(response, status, { error: 'QPay нэхэмжлэл үүссэнгүй. Түр хүлээгээд дахин оролдоно уу.' })
+      const timedOut = error.name === 'TimeoutError' || error.name === 'AbortError'
+      console.error('[QPay] Invoice creation failed:', error.gatewayStatus ? `HTTP ${error.gatewayStatus}` : timedOut ? 'timeout' : error.name || 'unknown error')
+      const message = error.gatewayStatus === 401
+        ? 'Botxon API key хүчингүй байна. Серверийн .env тохиргоог шалгана уу.'
+        : timedOut
+          ? 'Botxon хариу өгөх хугацаа дууслаа. Түр хүлээгээд дахин оролдоно уу.'
+          : 'QPay нэхэмжлэл үүссэнгүй. Түр хүлээгээд дахин оролдоно уу.'
+      return sendJson(response, timedOut ? 504 : 502, { error: message })
     }
   }
 
@@ -215,7 +233,7 @@ async function handleApi(request, response, url) {
     const order = findOrder(statusMatch[1])
     if (!order) return sendJson(response, 404, { error: 'Нэхэмжлэл олдсонгүй.' })
     if (order.status === 'pending') {
-      if (!gatewayConfigured()) return sendJson(response, 503, { error: 'QPay тохиргоо серверт хийгдээгүй байна.' })
+      if (!gatewayKeyConfigured()) return sendJson(response, 503, { error: 'QPay API key серверт тохируулаагүй байна.' })
       try {
         await verifyWithGateway(order)
       } catch (error) {
@@ -227,7 +245,7 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'POST' && url.pathname === '/api/botxon/webhook') {
-    if (!process.env.BOTXON_WEBHOOK_SECRET) return sendJson(response, 503, { error: 'Webhook secret тохиргоогүй байна.' })
+    if (!webhookConfigured()) return sendJson(response, 503, { error: 'Webhook secret тохируулаагүй байна.' })
     const rawBody = await readRaw(request)
     const received = request.headers['x-botxon-signature'] || ''
     const expected = `sha256=${createHmac('sha256', process.env.BOTXON_WEBHOOK_SECRET).update(rawBody).digest('hex')}`
@@ -288,7 +306,7 @@ const port = Number(process.env.PORT || 5173)
 let sweepIndex = 0
 let sweepRunning = false
 const reconciliationTimer = setInterval(async () => {
-  if (!gatewayConfigured() || sweepRunning) return
+  if (!gatewayKeyConfigured() || sweepRunning) return
   const pending = store.orders.filter((order) => order.status === 'pending' && order.invoiceId)
   if (!pending.length) return
   const order = pending[sweepIndex % pending.length]

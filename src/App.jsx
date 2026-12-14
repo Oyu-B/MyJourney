@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import QRCode from 'qrcode'
 import './App.css'
 
 const journeyStages = [
@@ -94,8 +95,27 @@ function App() {
   const [supportersLoaded, setSupportersLoaded] = useState(false)
   const [notice, setNotice] = useState('')
   const [invoice, setInvoice] = useState(null)
+  const [generatedQr, setGeneratedQr] = useState('')
+  const [qrImageFailed, setQrImageFailed] = useState(false)
   const [paymentState, setPaymentState] = useState('idle')
   const [pollTick, setPollTick] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    if (!invoice?.qrText) return undefined
+
+    QRCode.toDataURL(invoice.qrText, {
+      width: 320,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+    }).then((dataUrl) => {
+      if (!cancelled) setGeneratedQr(dataUrl)
+    }).catch(() => {
+      if (!cancelled) setGeneratedQr('')
+    })
+
+    return () => { cancelled = true }
+  }, [invoice?.qrText])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -182,24 +202,31 @@ function App() {
     }
     setPaymentState('creating')
     setPayment(null)
+    setInvoice(null)
+    setGeneratedQr('')
+    setQrImageFailed(false)
     setNotice('QPay нэхэмжлэл үүсгэж байна…')
+    let invoiceCreated = false
     try {
       const response = await fetch('/api/support/invoices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount, customerName: cleanName, message: message.trim() }),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(18000),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || 'Нэхэмжлэл үүсгэж чадсангүй.')
       setInvoice(result)
       setPaymentState('pending')
       setNotice('QPay QR эсвэл банкны аппын холбоосоор төлөөд, баталгаажихыг хүлээнэ үү.')
+      invoiceCreated = true
     } catch (error) {
       setPaymentState('idle')
       setNotice(error.name === 'TimeoutError' || error.name === 'AbortError'
-        ? 'Хүсэлтийн хугацаа дууслаа. Сервер болон Botxon холболтоо шалгаад дахин оролдоно уу.'
+        ? 'Хүсэлтийн хугацаа дууслаа. Сервер Botxon-оос хариу аваагүй тул дахин оролдоно уу.'
         : error.message || 'QPay-тай холбогдож чадсангүй.')
+    } finally {
+      if (!invoiceCreated) setPaymentState('idle')
     }
   }
 
@@ -328,11 +355,11 @@ function App() {
               {invoice && paymentState !== 'failed' && <section className="qpay-invoice" aria-label="QPay нэхэмжлэл">
                 <div className={`qpay-status ${paymentState === 'paid' ? 'is-paid' : ''}`}><span aria-hidden="true">{paymentState === 'paid' ? '✓' : '◷'}</span>{paymentState === 'paid' ? 'Төлбөр баталгаажлаа' : `Төлөх дүн: ${formatMoney(invoice.amount)} ₮`}</div>
                 {paymentState === 'pending' && <>
-                  {invoice.qrImage && <img className="qpay-qr" src={invoice.qrImage} alt={`${formatMoney(invoice.amount)} төгрөгийн QPay нэхэмжлэлийн QR код`} />}
+                  {(invoice.qrImage && !qrImageFailed || generatedQr) && <img className="qpay-qr" src={invoice.qrImage && !qrImageFailed ? invoice.qrImage : generatedQr} alt={`${formatMoney(invoice.amount)} төгрөгийн QPay нэхэмжлэлийн QR код`} onError={() => setQrImageFailed(true)} />}
                   {invoice.shortUrl && <a className="qpay-short-link" href={invoice.shortUrl} target="_blank" rel="noreferrer">QPay төлбөрийн хуудас нээх ↗</a>}
                   {invoice.urls?.length > 0 && <div className="qpay-banks"><p>Банкны апп-аар төлөх</p>{invoice.urls.map((bank) => <a href={bank.link} key={`${bank.name}-${bank.link}`}>{bank.name} ↗</a>)}</div>}
                   {invoice.qrText && <details className="qpay-qr-text"><summary>QR текст харах</summary><code>{invoice.qrText}</code></details>}
-                  {!invoice.qrImage && !invoice.shortUrl && invoice.urls?.length === 0 && !invoice.qrText && <p className="qpay-no-qr">QR мэдээлэл ирсэнгүй. Нэхэмжлэлээ дахин үүсгэнэ үү.</p>}
+                  {!invoice.qrImage && !generatedQr && !invoice.shortUrl && invoice.urls?.length === 0 && <p className="qpay-no-qr">QR мэдээлэл ирсэнгүй. Нэхэмжлэлээ дахин үүсгэнэ үү.</p>}
                   <button className="qpay-check" type="button" onClick={() => setPollTick((tick) => tick + 1)}>Төлбөр шалгах</button>
                 </>}
               </section>}
