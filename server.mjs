@@ -151,6 +151,7 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'POST' && url.pathname === '/api/support/invoices') {
+    console.info('[QPay] Invoice request received.')
     if (!allowInvoiceCreation(request)) return sendJson(response, 429, { error: 'Түр хүлээгээд дахин оролдоно уу.' })
     if (!gatewayConfigured()) return sendJson(response, 503, { error: 'QPay тохиргоо серверт хийгдээгүй байна.' })
     if (!request.headers['content-type']?.toLowerCase().includes('application/json')) {
@@ -182,6 +183,7 @@ async function handleApi(request, response, url) {
         method: 'POST',
         body: JSON.stringify({ amount, description: 'Coffee support', orderRef, customerName }),
       })
+      console.info('[QPay] Gateway invoice response received.')
       const urls = Array.isArray(invoice.urls) ? invoice.urls : []
       const hasPaymentOption = invoice.qrText || invoice.qrImage || invoice.shortUrl || urls.some((item) => item?.link)
       if (!invoice.id || (invoice.orderRef && invoice.orderRef !== orderRef) || Number(invoice.amount) !== amount || !hasPaymentOption) {
@@ -202,7 +204,7 @@ async function handleApi(request, response, url) {
     } catch (error) {
       order.status = 'failed'
       await persistStore()
-      console.error('Botxon invoice creation failed:', error.gatewayStatus ? `HTTP ${error.gatewayStatus}` : error.name || 'unknown error')
+      console.error('[QPay] Invoice creation failed:', error.gatewayStatus ? `HTTP ${error.gatewayStatus}` : error.name || 'unknown error')
       const status = error.gatewayStatus === 401 ? 502 : 502
       return sendJson(response, status, { error: 'QPay нэхэмжлэл үүссэнгүй. Түр хүлээгээд дахин оролдоно уу.' })
     }
