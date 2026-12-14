@@ -8,7 +8,7 @@ const root = path.dirname(fileURLToPath(import.meta.url))
 const dataDir = path.join(root, 'data')
 const dataFile = path.join(dataDir, 'payments.json')
 const gatewayUrl = (process.env.BOTXON_GATEWAY_URL || 'https://botxon.chat').replace(/\/+$/, '')
-const allowedAmounts = new Set([5000, 10000, 20000])
+const allowedAmounts = new Set([1000, 5000, 10000, 20000])
 const maxRequestBytes = 16 * 1024
 let store = { orders: [] }
 let writeQueue = Promise.resolve()
@@ -202,6 +202,7 @@ async function handleApi(request, response, url) {
     } catch (error) {
       order.status = 'failed'
       await persistStore()
+      console.error('Botxon invoice creation failed:', error.gatewayStatus ? `HTTP ${error.gatewayStatus}` : error.name || 'unknown error')
       const status = error.gatewayStatus === 401 ? 502 : 502
       return sendJson(response, status, { error: 'QPay нэхэмжлэл үүссэнгүй. Түр хүлээгээд дахин оролдоно уу.' })
     }

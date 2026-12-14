@@ -61,7 +61,7 @@ const struggles = [
   },
 ]
 
-const amounts = [5000, 10000, 20000]
+const amounts = [1000, 5000, 10000, 20000]
 const STORAGE_KEY = 'my-journey-coffee-supporters'
 
 function readSupporters() {
@@ -188,6 +188,7 @@ function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount, customerName: cleanName, message: message.trim() }),
+        signal: AbortSignal.timeout(20000),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || 'Нэхэмжлэл үүсгэж чадсангүй.')
@@ -196,7 +197,9 @@ function App() {
       setNotice('QPay QR эсвэл банкны аппын холбоосоор төлөөд, баталгаажихыг хүлээнэ үү.')
     } catch (error) {
       setPaymentState('idle')
-      setNotice(error.message || 'QPay-тай холбогдож чадсангүй.')
+      setNotice(error.name === 'TimeoutError' || error.name === 'AbortError'
+        ? 'Хүсэлтийн хугацаа дууслаа. Сервер болон Botxon холболтоо шалгаад дахин оролдоно уу.'
+        : error.message || 'QPay-тай холбогдож чадсангүй.')
     }
   }
 
