@@ -56,7 +56,7 @@ Copy-Item .env.example .env
 
 Botxon Gateway дээр webhook URL-ээ `https://<таны-домэйн>/api/botxon/webhook` гэж бүртгэнэ. Webhook хүлээн авахад сайт HTTPS хаягаар интернетэд байршуулсан байх шаардлагатай.
 
-Хөгжүүлэлтийн сервер:
+Хөгжүүлэлтийн сервер `http://localhost:5173` хаягт ажиллана:
 
 ```sh
 npm run dev

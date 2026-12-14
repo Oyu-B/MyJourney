@@ -281,7 +281,7 @@ const server = createHttpServer(async (request, response) => {
   }
 })
 
-const port = Number(process.env.PORT || 3000)
+const port = Number(process.env.PORT || 5173)
 let sweepIndex = 0
 let sweepRunning = false
 const reconciliationTimer = setInterval(async () => {
