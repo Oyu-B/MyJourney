@@ -13,6 +13,7 @@ const maxRequestBytes = 16 * 1024
 let store = { orders: [] }
 let writeQueue = Promise.resolve()
 const createLimits = new Map()
+const verificationInFlight = new Set()
 
 try {
   const saved = JSON.parse(await readFile(dataFile, 'utf8'))
@@ -23,7 +24,7 @@ try {
 
 async function persistStore() {
   const snapshot = JSON.stringify(store, null, 2)
-  writeQueue = writeQueue.then(async () => {
+  writeQueue = writeQueue.catch(() => {}).then(async () => {
     await mkdir(dataDir, { recursive: true })
     const temporaryFile = `${dataFile}.${randomUUID()}.tmp`
     await writeFile(temporaryFile, snapshot, { mode: 0o600 })
@@ -68,14 +69,15 @@ function gatewayConfigured() {
 }
 
 async function callGateway(route, options = {}) {
+  const { timeout, ...requestOptions } = options
   const response = await fetch(`${gatewayUrl}${route}`, {
-    ...options,
+    ...requestOptions,
     headers: {
       Authorization: `Bearer ${process.env.BOTXON_GATEWAY_KEY}`,
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },
-    signal: AbortSignal.timeout(options.timeout || 12000),
+    signal: AbortSignal.timeout(timeout || 12000),
   })
   const text = await response.text()
   let body
@@ -120,9 +122,15 @@ async function verifyAndStorePaid(order, result) {
 
 async function verifyWithGateway(order) {
   if (!order.invoiceId || !gatewayConfigured()) return order.status
-  const result = await callGateway(`/api/gateway/v1/invoices/${encodeURIComponent(order.invoiceId)}`, { timeout: 9000 })
-  await verifyAndStorePaid(order, result)
-  return order.status
+  if (verificationInFlight.has(order.orderRef)) return order.status
+  verificationInFlight.add(order.orderRef)
+  try {
+    const result = await callGateway(`/api/gateway/v1/invoices/${encodeURIComponent(order.invoiceId)}`, { timeout: 9000 })
+    await verifyAndStorePaid(order, result)
+    return order.status
+  } finally {
+    verificationInFlight.delete(order.orderRef)
+  }
 }
 
 function allowInvoiceCreation(request) {
@@ -174,7 +182,9 @@ async function handleApi(request, response, url) {
         method: 'POST',
         body: JSON.stringify({ amount, description: 'Coffee support', orderRef, customerName }),
       })
-      if (!invoice.id || (invoice.orderRef && invoice.orderRef !== orderRef) || Number(invoice.amount) !== amount) {
+      const urls = Array.isArray(invoice.urls) ? invoice.urls : []
+      const hasPaymentOption = invoice.qrText || invoice.qrImage || invoice.shortUrl || urls.some((item) => item?.link)
+      if (!invoice.id || (invoice.orderRef && invoice.orderRef !== orderRef) || Number(invoice.amount) !== amount || !hasPaymentOption) {
         throw new Error('Invalid invoice response')
       }
       order.invoiceId = invoice.id
@@ -186,7 +196,7 @@ async function handleApi(request, response, url) {
         qrText: invoice.qrText || null,
         qrImage: invoice.qrImage || null,
         shortUrl: invoice.shortUrl || null,
-        urls: Array.isArray(invoice.urls) ? invoice.urls : [],
+        urls,
         amount,
       })
     } catch (error) {
@@ -241,7 +251,7 @@ async function handleApi(request, response, url) {
   return sendJson(response, 404, { error: 'API route олдсонгүй.' })
 }
 
-const production = process.env.NODE_ENV === 'production'
+const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production')
 let vite
 if (!production) {
   const { createServer } = await import('vite')
@@ -272,5 +282,27 @@ const server = createHttpServer(async (request, response) => {
 })
 
 const port = Number(process.env.PORT || 3000)
+let sweepIndex = 0
+let sweepRunning = false
+const reconciliationTimer = setInterval(async () => {
+  if (!gatewayConfigured() || sweepRunning) return
+  const pending = store.orders.filter((order) => order.status === 'pending' && order.invoiceId)
+  if (!pending.length) return
+  const order = pending[sweepIndex % pending.length]
+  sweepIndex += 1
+  sweepRunning = true
+  try {
+    await verifyWithGateway(order)
+  } catch (error) {
+    console.error('Payment reconciliation deferred:', error.message)
+  } finally {
+    sweepRunning = false
+  }
+}, 20_000)
+reconciliationTimer.unref()
+
 server.listen(port, '0.0.0.0', () => console.log(`MyJourney ${production ? 'server' : 'dev server'} listening on port ${port}`))
-server.on('close', () => vite?.close())
+server.on('close', () => {
+  clearInterval(reconciliationTimer)
+  vite?.close()
+})

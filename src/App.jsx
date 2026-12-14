@@ -73,6 +73,14 @@ function readSupporters() {
   }
 }
 
+function cacheVerifiedSupporters(supporters) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(supporters))
+  } catch {
+    // The server remains the source of truth if local storage is unavailable.
+  }
+}
+
 function formatMoney(amount) {
   return new Intl.NumberFormat('mn-MN').format(amount)
 }
@@ -99,7 +107,7 @@ function App() {
       })
       .then((result) => {
         setSupporters(result.supporters)
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(result.supporters))
+        cacheVerifiedSupporters(result.supporters)
         setSupportersLoaded(true)
       })
       .catch((error) => {
@@ -143,7 +151,7 @@ function App() {
           if (supportersResponse.ok) {
             const updated = await supportersResponse.json()
             setSupporters(updated.supporters)
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(updated.supporters))
+            cacheVerifiedSupporters(updated.supporters)
             setSupportersLoaded(true)
           }
         } else if (result.status === 'failed') {
@@ -158,7 +166,7 @@ function App() {
     }
 
     void checkPayment()
-    const timer = window.setInterval(checkPayment, 4000)
+    const timer = window.setInterval(checkPayment, 8000)
     return () => {
       stopped = true
       window.clearInterval(timer)
@@ -298,7 +306,7 @@ function App() {
               <p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ЖИЖИГ ДЭМЖЛЭГ, ТОМ УРАМ</p>
               <h2 id="coffee-title">Надад кофе<br />авч өгөөрэй<span className="coffee-emoji" aria-hidden="true">☕</span></h2>
               <p>Дэмжлэгийн хэмжээг сонгоод QPay нэхэмжлэл үүсгэнэ. Төлбөр амжилттай баталгаажсаны дараа л жагсаалт болон нийт дүн шинэчлэгдэнэ.</p>
-              <div className="coffee-stats"><div><strong>{supportersLoaded ? supporters.length : '…'}</strong><span>баталгаажсан дэмжигч</span></div><div><strong>{formatMoney(total)} ₮</strong><span>баталгаажсан дүн</span></div></div>
+              <div className="coffee-stats"><div><strong>{supportersLoaded ? supporters.length : '…'}</strong><span>баталгаажсан дэмжигч</span></div><div><strong>{supportersLoaded ? `${formatMoney(total)} ₮` : '…'}</strong><span>баталгаажсан дүн</span></div></div>
               <p className="demo-note">Төлбөр QPay-аар хийгдэнэ. Дэмжлэгийн мөнгө таны Botxon-д бүртгүүлсэн банкны данс руу шилжинэ.</p>
             </div>
             <div className="coffee-panel">
